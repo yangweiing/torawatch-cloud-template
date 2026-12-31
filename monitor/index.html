@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ToraWatch</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f5ef;color:#182f2b;font:15px/1.6 system-ui;margin:5vh auto;padding:0 4%;max-width:960px}
+header,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}
+h1{font-size:35px;letter-spacing:-1px;margin:0}
+h2{font-size:17px}
+article{background:white;padding:20px;margin:18px 0;border:1px solid #deded6;border-radius:16px}
+button,input,textarea{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #ccd6d3}
+button{background:#164d43;color:white;cursor:pointer;border:0}
+button.alt{background:#e6eee9;color:#164d43}
+input{width:100%;flex:1;min-width:160px}
+textarea{width:100%}
+small,p{color:#53645f}
+a{color:#125b50;font-weight:700;font-size:18px}
+b{background:#ffe8b2;padding:4px 10px;border-radius:6px}
+#msg{color:#a04314;min-height:24px}
+#items article{border-left:5px solid #dba63f}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<header><h1>ToraWatch</h1><b>仅监控 · 自行购买</b></header>
+
+<article>
+  <p id="last"></p>
+  <details id="setup">
+    <summary>云端配置 · Bark 手机强提醒</summary>
+    <p>保存后将加密存入 Google Secret Manager。有货时触发穿透勿扰 + 30 秒连续响铃 + 点击直达商品页。</p>
+    <div id="prefs" autocomplete="off">
+      <label>Bark 密钥或完整推送地址<input id="key" type="password" placeholder="https://api.day.app/你的密钥"></label>
+      <button type="button" id="barkSave" style="margin:10px 0">保存 Bark 并测试</button>
+      <p id="feedback" role="status"></p>
+    </div>
+  </details>
+  <p>虎穴 · BOOTH · Melonbooks / Fromagee　仅监控公开库存，首次检测可买或补货时立刻推送。</p>
+</article>
+
+<p id="status"></p>
+<section>
+  <button onclick="act('scan')">立即检查</button>
+  <button class="alt" onclick="act('test')">测试 Bark</button>
+  <button class="alt" id="pause"></button>
+  <button class="alt" onclick="act('samples')">测试公开样品</button>
+</section>
+<div id="msg" role="status"></div>
+
+<article>
+  <details id="routeBox">
+    <summary>Melonbooks / Fromagee 专属代理（可选） · <span id="routed">读取中</span></summary>
+    <p>虎穴和 BOOTH 无需配置，免费直连。仅当你需要监控 Melonbooks / Fromagee 时，填写日本住宅 HTTP 或 SOCKS5 代理链接。</p>
+    <label>代理链接<input id="nodeLink" type="password" autocomplete="off" spellcheck="false" placeholder="http://用户名:密码@主机:端口 或 socks5://..."></label>
+    <label>测试商品链接（填写一个当前在售的 Melonbooks / Fromagee 链接）<input id="sampleLink" placeholder="https://www.melonbooks.co.jp/detail/detail.php?product_id=..."></label>
+    <section style="margin-top:10px">
+      <button id="routeTry">仅测试代理</button>
+      <button id="routeSave">测试并保存</button>
+      <button id="routeOff" class="alt">恢复直连</button>
+    </section>
+    <p id="routeResult" role="status"></p>
+  </details>
+</article>
+
+<div id="items"></div>
+
+<article>
+  <h2>添加商品</h2>
+  <section>
+    <input id="titleBox" placeholder="商品名或备注（选填）">
+    <input id="urlBox" placeholder="虎穴 / BOOTH / Melonbooks 商品链接">
+    <button onclick="act('add',{name:titleBox.value,url:urlBox.value})">加入监控</button>
+  </section>
+</article>
+
+<article>
+  <h2>已有订单的合并日期（虎穴专用）</h2>
+  <p>填同一账号、地址和支付条件下仍可合并的批次，每行一条。已发货请删除。优先匹配最早的同周期日期，否则依次推荐月2、週1、毎度便。</p>
+  <textarea rows="3" id="orders" placeholder="月2 2027-01-05&#10;週1 2027-01-13"></textarea>
+  <button style="margin-top:8px" onclick="act('orders',{orders:orders.value})">保存批次</button>
+</article>
+
+<script>
+let data;
+const el = id => document.getElementById(id);
+
+async function refresh() {
+  const r = await fetch('status');
+  if (!r.ok) throw Error('稍后刷新');
+  data = await r.json();
+  el('routed').textContent = data.routed ? '已启用' : '未配置 · 直连';
+  el('status').textContent = (data.paused ? '自动检查暂停' : '云端每分钟检查') + '　/　' + data.books.length + ' 件　/　Bark ' + (data.bark ? '已配置' : '未配置');
+  el('pause').textContent = data.paused ? '恢复' : '暂停';
+  el('pause').onclick = () => act('pause', { paused: !data.paused });
+  el('orders').value = (data.orders || []).join('\n');
+  el('items').replaceChildren();
+  el('last').textContent = '最近云端运行　' + (data.tick ? new Date(data.tick).toLocaleString() : '等待首次运行');
+  el('setup').open = !data.bark;
+
+  for (const b of data.books) {
+    const a = document.createElement('article');
+    el('items').append(a);
+    const add = (tag, v) => { const n = document.createElement(tag); n.textContent = v; a.append(n); return n; };
+    const title = add('a', b.name + ' ↗');
+    title.href = b.url; title.target = '_blank'; title.rel = 'noreferrer';
+    add('p', b.error ? '检查异常 · ' + b.error : (b.state || '等待首次检查') + (b.price ? '　¥' + b.price : ''));
+    if (b.dates && !b.error) {
+      add('p', Object.entries(b.dates).map(([k, v]) => k + ' ' + v).join('　'));
+      add('p', '配送建议　' + b.plan);
+    }
+    add('small', b.id + '　' + (b.time ? new Date(b.time).toLocaleString() : '') + '　');
+    add('p', (b.site || '虎穴') + ' · 仅监控');
+    const del = add('button', '移除');
+    del.className = 'alt';
+    del.onclick = () => { if (confirm('移除这件商品的监控？')) act('remove', { id: b.id }); };
+  }
+}
+
+async function routeAction(action) {
+  const payload = action === 'off'
+    ? { action }
+    : { action, product: el('sampleLink').value.trim(), node: el('nodeLink').value.trim() };
+  const msg = el('routeResult');
+  const buttons = el('routeBox').querySelectorAll('button');
+  if (action === 'off' && !confirm('恢复 Melonbooks 直连？')) return;
+  buttons.forEach(x => x.disabled = true);
+  msg.textContent = '处理中，请稍候…';
+  try {
+    const r = await fetch('route', {
+      method: 'POST',
+      headers: { 'X-Tora': data.nonce, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    msg.textContent = await r.json();
+    if (r.ok && ['save', 'off'].includes(action)) {
+      el('nodeLink').value = '';
+      await refresh();
+    }
+  } catch {
+    msg.textContent = '未收到完整结果，请刷新确认状态';
+  } finally {
+    buttons.forEach(x => x.disabled = false);
+  }
+}
+
+el('routeTry').onclick = () => routeAction('try');
+el('routeSave').onclick = () => routeAction('save');
+el('routeOff').onclick = () => routeAction('off');
+
+async function act(path, body = {}) {
+  el('msg').textContent = '处理中…';
+  try {
+    const r = await fetch(path, {
+      method: 'POST',
+      headers: { 'X-Tora': data.nonce, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    el('msg').textContent = await r.json();
+    el('feedback').textContent = el('msg').textContent;
+    if (r.ok) {
+      if (path === 'add') { titleBox.value = urlBox.value = ''; }
+      await refresh();
+      return true;
+    }
+  } catch {
+    el('msg').textContent = '连接失败，请刷新页面';
+  }
+}
+
+el('barkSave').onclick = async () => {
+  const key = el('key').value.trim();
+  if (!key) { el('feedback').textContent = '请先粘贴 Bark 推送链接或设备密钥'; return; }
+  el('barkSave').disabled = true;
+  el('feedback').textContent = '正在保存并测试…';
+  try {
+    if (await act('bark', { key })) el('key').value = '';
+    el('feedback').textContent = el('msg').textContent;
+  } finally {
+    el('barkSave').disabled = false;
+  }
+};
+
+refresh().catch(e => el('msg').textContent = e.message);
+</script>
+</body>
+</html>
