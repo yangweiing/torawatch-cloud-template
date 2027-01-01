@@ -86,18 +86,32 @@ async function save(data, meta) {
   if (!meta.v) throw Error('version');
 }
 
-async function bark(title, body, url) {
-  if (!BARK_KEY) throw Error('key');
+function parseKeys(raw) {
+  const list = String(raw || '')
+    .split(/[\s,，;；]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return [...new Set(list.map((x) => parseKey(x)))];
+}
+
+async function bark(title, body, url, keys) {
+  const targets = keys?.length ? keys : BARK_KEY ? [BARK_KEY] : [];
+  if (!targets.length) throw Error('key');
   const urgent = url && !title.includes('检查失败') && !title.includes('公开样品');
   const extra = urgent
     ? { level: 'timeSensitive', call: '1', sound: 'alarm', isArchive: '1' }
     : { isArchive: '1' };
-  const r = await request('https://api.day.app/push', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ device_key: BARK_KEY, title, body, url, group: 'ToraWatch', ...extra })
-  });
-  if (!r.ok || (await r.json()).code !== 200) throw Error('push');
+  const results = await Promise.allSettled(
+    targets.map(async (device_key) => {
+      const r = await request('https://api.day.app/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_key, title, body, url, group: 'ToraWatch', ...extra })
+      });
+      if (!r.ok || (await r.json()).code !== 200) throw Error('push');
+    })
+  );
+  if (!results.some((x) => x.status === 'fulfilled')) throw Error('push');
 }
 
 async function scan(s, force) {
@@ -133,14 +147,16 @@ async function scan(s, force) {
       if (b.pending !== '检查失败') continue;
     }
 
-    if (b.pending && BARK_KEY) {
+    const targets = b.barks?.length ? b.barks : BARK_KEY ? [BARK_KEY] : [];
+    if (b.pending && targets.length) {
       try {
         await bark(
           (b.site || '虎穴') + ' · ' + b.pending,
           b.name +
             ' · ' +
             (b.error || ((b.price ? '¥' + b.price + ' · ' : '') + (b.site ? '请打开商品页核对款式' : choose(b.dates, s.orders)))),
-          b.url
+          b.url,
+          targets
         );
         delete b.pending;
       } catch {
@@ -176,7 +192,8 @@ const server = http.createServer(async (req, res) => {
     const [s, m] = await load();
     await settings(m);
     if (path === '/status' && req.method === 'GET') {
-      return send(200, { ...s, nonce, routed: !!config.route, bark: !!BARK_KEY });
+      const books = s.books.map(({ barks, ...rest }) => ({ ...rest, barkCount: barks?.length || 0 }));
+      return send(200, { ...s, books, nonce, routed: !!config.route, bark: !!BARK_KEY });
     }
     if (
       req.method !== 'POST' ||
@@ -274,8 +291,15 @@ const server = http.createServer(async (req, res) => {
       } catch {
         return send(400, '请填写虎穴、BOOTH 或 Melonbooks/Fromagee 的 HTTPS 商品链接');
       }
-      if (s.books.length >= 8 || s.books.some((x) => x.id === b.id)) return send(400, '商品重复或已达八件上限');
-      s.books.push({ ...b, name: String(input.name || b.id).slice(0, 64) });
+      const barks = parseKeys(input.barks);
+      if (s.books.length >= 20 || s.books.some((x) => x.id === b.id)) return send(400, '商品重复或已达上限');
+      s.books.push({ ...b, name: String(input.name || b.id).slice(0, 64), ...(barks.length ? { barks } : {}) });
+    } else if (path === '/book-bark') {
+      const item = s.books.find((x) => x.id === input.id);
+      if (!item) return send(404, '未找到该商品');
+      const barks = parseKeys(input.barks);
+      if (barks.length) item.barks = barks;
+      else delete item.barks;
     } else if (path === '/remove') {
       s.books = s.books.filter((b) => b.id !== input.id);
     } else if (path === '/orders') {

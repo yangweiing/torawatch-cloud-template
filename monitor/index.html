@@ -73,7 +73,8 @@ button:disabled{opacity:.5}
   <section>
     <input id="titleBox" placeholder="商品名或备注（选填）">
     <input id="urlBox" placeholder="虎穴 / BOOTH / Melonbooks 商品链接">
-    <button onclick="act('add',{name:titleBox.value,url:urlBox.value})">加入监控</button>
+    <input id="barkBox" placeholder="指定 Bark（选填，多个用逗号隔开，留空走默认）">
+    <button onclick="act('add',{name:titleBox.value,url:urlBox.value,barks:barkBox.value})">加入监控</button>
   </section>
 </article>
 
@@ -113,10 +114,21 @@ async function refresh() {
       add('p', '配送建议　' + b.plan);
     }
     add('small', b.id + '　' + (b.time ? new Date(b.time).toLocaleString() : '') + '　');
-    add('p', (b.site || '虎穴') + ' · 仅监控');
-    const del = add('button', '移除');
+    add('p', (b.site || '虎穴') + ' · 仅监控 · 推送：' + (b.barkCount ? '指定 ' + b.barkCount + ' 台 Bark' : '默认 Bark'));
+    const row = document.createElement('section');
+    a.append(row);
+    const setB = document.createElement('button');
+    setB.textContent = '改推送';
+    setB.className = 'alt';
+    setB.onclick = () => {
+      const v = prompt('输入这条商品专属的 Bark 链接或密钥（多个用逗号隔开，留空则恢复默认 Bark）：', '');
+      if (v !== null) act('book-bark', { id: b.id, barks: v });
+    };
+    const del = document.createElement('button');
+    del.textContent = '移除';
     del.className = 'alt';
     del.onclick = () => { if (confirm('移除这件商品的监控？')) act('remove', { id: b.id }); };
+    row.append(setB, del);
   }
 }
 
@@ -162,7 +174,7 @@ async function act(path, body = {}) {
     el('msg').textContent = await r.json();
     el('feedback').textContent = el('msg').textContent;
     if (r.ok) {
-      if (path === 'add') { titleBox.value = urlBox.value = ''; }
+      if (path === 'add') { titleBox.value = urlBox.value = barkBox.value = ''; }
       await refresh();
       return true;
     }
